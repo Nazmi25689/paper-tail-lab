@@ -1,0 +1,131 @@
+# Paper Tail Lab
+
+A paper-trading / backtest laboratory for Solana long-tail tokens. Paste a
+Solana mint, and the server pulls up to 90 days of daily OHLCV from the
+CoinGecko Onchain API and runs the **same price series** through three
+strategies under one shared set of risk limits:
+
+1. **Buy & Hold** — buy once at the first close, hold to the end (passive benchmark).
+2. **SMA Momentum** — long while the fast SMA is above the slow SMA.
+3. **Mean Reversion** — buy dips a threshold % below the SMA, exit on revert.
+
+Output: equity curves on a canvas chart, total return, max drawdown,
+annualised volatility, trade count, win rate, time in market, and a full
+trade log per strategy. Risk controls are first-class: a **max-position cap**
+(% of equity per entry, applied to all three strategies including the
+benchmark), a **stop-loss** (% from entry, active strategies), an optional
+per-fill fee, and a **kill switch** on the paper-bot replay that halts the
+simulation and flattens the paper position until reset.
+
+**Paper only.** No wallet is connected, nothing is signed, and no order is
+ever placed. This is an educational simulation, **not investment advice**.
+
+## Quick start
+
+Requires Node.js 20+. Zero dependencies — nothing to install.
+
+```bash
+cp .env.example .env   # then put your CoinGecko Pro API key in .env
+npm start              # http://localhost:3000
+npm test               # node --test, 16 tests
+```
+
+`.env.example` contains only a placeholder. The real key is read by the
+server from the `COINGECKO_API_KEY` environment variable (or `.env`) and is
+never sent to the browser, logged, or committed (`.env` is git-ignored).
+
+**No key?** Click **“Load sample (BONK snapshot)”** in the UI. It runs the
+identical engine on `data/sample-bonk.json`, a real CoinGecko snapshot of
+Bonk (`DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263`) fetched 2026-12-08:
+**90 daily bars** stored exactly as returned, nothing invented or
+interpolated, so all three strategies trade on the sample.
+
+## How CoinGecko API is used
+
+Server-side only, with the `x-cg-pro-api-key` header against
+`pro-api.coingecko.com`:
+
+- `GET /api/v3/onchain/networks/solana/tokens/{mint}/ohlcv/day?aggregate=1&limit=90`
+  — the daily OHLCV series that feeds every backtest. This is the core data
+  source: without it there is no price history to simulate on.
+- `GET /api/v3/onchain/networks/solana/tokens/{mint}` — token name/symbol
+  for display only; if it fails, those fields stay `null`, never faked.
+
+Rows with a missing/non-positive close are dropped, never interpolated.
+Fewer than 2 usable bars returns HTTP 422 with an explanation. Market data
+is attributed to [CoinGecko](https://www.coingecko.com) in the UI footer.
+
+## How Solana is integrated
+
+Read-only. The input is a Solana mint address, validated server-side as
+base58 decoding to exactly 32 bytes, and all market data is for Solana
+tokens (`networks/solana`). There is deliberately **no wallet connection,
+no signing, and no transaction submission** anywhere in the codebase — the
+“bot” is a front-end replay of historical bars with pretend money, and the
+kill switch only stops that simulation.
+
+## Backtest method & limitations
+
+- **Backtest vs paper trading:** a backtest replays history (what the rules
+  *would have* done); paper trading runs rules forward on live prices with
+  pretend money. The section-3 replay mimics paper trading on historical
+  bars. Neither is real trading and neither predicts the future.
+- Daily closes only. A signal computed from day *i*'s close fills at day
+  *i+1*'s close (no look-ahead). Buy & Hold fills at the first close.
+- Every entry deploys at most `maxPositionPct` of current equity; the rest
+  stays in cash. Active strategies exit at the daily close once down
+  `stopLossPct` from entry, and after a stop-out must see their entry
+  signal switch off before re-entering. Buy & Hold is stop-loss-exempt.
+- Fractional units; optional flat fee per fill (`feePct`, default 0).
+- **Not modelled:** slippage, spread, pool depth / price impact, MEV,
+  failed transactions, intraday gaps through the stop (daily-close stops
+  can fill far below the stop level), survivorship/selection bias, and
+  parameter overfitting. Long-tail tokens are extremely volatile and can go
+  to zero.
+
+## API
+
+- `GET /api/health` → `{ ok, service, coingeckoConfigured, sampleAvailable, time }`
+- `POST /api/backtest` with `{ "mint": "<solana mint>", "config": { ... } }`
+  for live data, or `{ "useSample": true, "config": { ... } }` for the
+  bundled snapshot. Config fields (all optional): `initialCapital`,
+  `maxPositionPct`, `stopLossPct`, `feePct`, `smaFast`, `smaSlow`,
+  `meanRevPeriod`, `meanRevThresholdPct`. Out-of-range values → HTTP 400.
+
+## Sample output
+
+`POST /api/backtest` with `{ "useSample": true }` and default config
+($10,000 paper capital, 50% max position, 12% stop-loss), run 2026-12-08
+against the bundled BONK snapshot (90 daily bars):
+
+| Strategy | Final equity | Return | Max drawdown | Volatility (ann.) | Trades | Win rate |
+|---|---|---|---|---|---|---|
+| Buy & Hold | $8,649.06 | −13.51% | −33.93% | 48.2% | 1 | — |
+| SMA Momentum (7/21) | $9,317.47 | −6.83% | −8.73% | 12.0% | 2 | 0% |
+| Mean Reversion (14d, −5%) | $7,746.75 | −22.53% | −24.89% | 30.4% | 8 | 0% |
+
+Every strategy lost money on this window — that is the honest result, and
+exactly why the lab exists: the risk-capped SMA momentum lost the least and
+with a quarter of Buy & Hold's drawdown, while dip-buying a falling long-tail
+token (mean reversion) was the worst of the three. Past backtests do not
+predict future returns.
+
+## Project layout
+
+```
+server.mjs            zero-dependency Node server + JSON API
+src/backtest.mjs      pure engine: OHLCV normalisation, 3 strategies,
+                      risk limits, metrics, kill-switch state machine
+public/               index.html + styles.css + app.js (canvas chart)
+data/sample-bonk.json  real CoinGecko BONK snapshot (see note above)
+test/                 node --test suite for the engine
+docs/                 submission draft
+```
+
+The browser imports the kill-switch reducer from the same
+`src/backtest.mjs` (served as `/engine.mjs`), so UI behaviour and unit
+tests share one source of truth.
+
+## License
+
+MIT — see `LICENSE`.

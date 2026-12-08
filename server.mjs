@@ -1,0 +1,331 @@
+// Paper Tail Lab server: zero-dependency Node.js 20+.
+// Serves the static UI plus a small JSON API. The CoinGecko API key is
+// read from the server environment / .env only; it is never sent to the
+// browser, logged, or included in error responses. No wallet is ever
+// connected and no order is ever placed: this is a paper/backtest lab.
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  isValidSolanaAddress,
+  normalizeOhlcv,
+  runBacktest,
+} from "./src/backtest.mjs";
+
+const ROOT = dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = join(ROOT, "public");
+const SAMPLE_PATH = join(ROOT, "data", "sample-bonk.json");
+const MAX_BODY_BYTES = 16 * 1024;
+const COINGECKO_BASE =
+  "https://pro-api.coingecko.com/api/v3/onchain/networks/solana/tokens";
+
+// Minimal .env loader (KEY=VALUE per line). Existing environment wins.
+function loadDotEnv() {
+  const envPath = join(ROOT, ".env");
+  if (!existsSync(envPath)) return;
+  for (const line of readFileSync(envPath, "utf8").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq === -1) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let value = trimmed.slice(eq + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (key && process.env[key] === undefined) process.env[key] = value;
+  }
+}
+loadDotEnv();
+
+const PORT = Number(process.env.PORT) || 3000;
+
+function apiKey() {
+  const key = process.env.COINGECKO_API_KEY;
+  return typeof key === "string" && key.trim() ? key.trim() : null;
+}
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  res.end(JSON.stringify(payload));
+}
+
+function sendError(res, status, code, message) {
+  sendJson(res, status, { ok: false, error: { code, message } });
+}
+
+async function serveFile(res, filePath, req) {
+  try {
+    const content = await readFile(filePath);
+    res.writeHead(200, {
+      "content-type": MIME[extname(filePath)] ?? "application/octet-stream",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "content-security-policy":
+        "default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; connect-src 'self'",
+    });
+    res.end(req.method === "HEAD" ? undefined : content);
+  } catch {
+    sendError(res, 404, "not_found", "Not found.");
+  }
+}
+
+async function serveStatic(req, res, pathname) {
+  // The pure engine is shared with the browser for the kill-switch state
+  // machine; it contains no secrets.
+  if (pathname === "/engine.mjs") {
+    return serveFile(res, join(ROOT, "src", "backtest.mjs"), req);
+  }
+  const relative = pathname === "/" ? "index.html" : pathname.slice(1);
+  const filePath = normalize(join(PUBLIC_DIR, relative));
+  if (!filePath.startsWith(PUBLIC_DIR)) {
+    sendError(res, 404, "not_found", "Not found.");
+    return undefined;
+  }
+  return serveFile(res, filePath, req);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        reject(
+          Object.assign(new Error("Request body too large."), {
+            status: 413,
+            code: "body_too_large",
+          }),
+        );
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
+      } catch {
+        reject(
+          Object.assign(new Error("Request body must be valid JSON."), {
+            status: 400,
+            code: "invalid_json",
+          }),
+        );
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+async function fetchCoinGecko(path, key) {
+  const response = await fetch(`${COINGECKO_BASE}${path}`, {
+    headers: { accept: "application/json", "x-cg-pro-api-key": key },
+    signal: AbortSignal.timeout(12_000),
+    redirect: "error",
+  });
+  if (!response.ok) {
+    // Drain without surfacing the upstream body.
+    await response.text().catch(() => "");
+    return { ok: false, status: response.status, data: null };
+  }
+  return { ok: true, status: response.status, data: await response.json() };
+}
+
+function loadSample() {
+  return JSON.parse(readFileSync(SAMPLE_PATH, "utf8"));
+}
+
+function backtestResponse(res, { source, mint, name, symbol, bars, config, extra }) {
+  let result;
+  try {
+    result = runBacktest(bars, config ?? {});
+  } catch (err) {
+    if (err instanceof RangeError) {
+      sendError(res, 400, "invalid_config", err.message);
+      return;
+    }
+    throw err;
+  }
+  sendJson(res, 200, {
+    ok: true,
+    source,
+    mint,
+    name: name ?? null,
+    symbol: symbol ?? null,
+    bars: bars.map(({ date, close, volume }) => ({ date, close, volume })),
+    ...extra,
+    result,
+  });
+}
+
+async function handleBacktest(req, res) {
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (err) {
+    sendError(res, err.status ?? 400, err.code ?? "bad_request", err.message);
+    return;
+  }
+  const config =
+    body?.config && typeof body.config === "object" ? body.config : {};
+
+  if (body?.useSample === true) {
+    let sample;
+    try {
+      sample = loadSample();
+    } catch {
+      sendError(res, 500, "sample_missing", "Bundled sample snapshot is missing.");
+      return;
+    }
+    backtestResponse(res, {
+      source: "sample",
+      mint: sample.mint,
+      name: sample.name,
+      symbol: sample.symbol,
+      bars: normalizeOhlcv(sample.ohlcv_list),
+      config,
+      extra: {
+        sample: {
+          fetchedAt: sample.fetchedAt,
+          requestedLimitDays: sample.requestedLimitDays,
+          barsReturned: sample.barsReturned,
+          note: sample.note,
+          source: sample.source,
+        },
+      },
+    });
+    return;
+  }
+
+  const mint = typeof body?.mint === "string" ? body.mint.trim() : "";
+  if (!isValidSolanaAddress(mint)) {
+    sendError(
+      res,
+      400,
+      "invalid_address",
+      "Enter a valid Solana mint address (base58, 32 bytes), or load the sample snapshot.",
+    );
+    return;
+  }
+  const key = apiKey();
+  if (!key) {
+    sendError(
+      res,
+      503,
+      "missing_api_key",
+      "Server is not configured: COINGECKO_API_KEY is missing. Copy .env.example to .env and add your CoinGecko Pro API key, or use the sample snapshot.",
+    );
+    return;
+  }
+
+  const encoded = encodeURIComponent(mint);
+  let tokenResult;
+  let ohlcvResult;
+  try {
+    [tokenResult, ohlcvResult] = await Promise.all([
+      fetchCoinGecko(`/${encoded}`, key),
+      fetchCoinGecko(`/${encoded}/ohlcv/day?aggregate=1&limit=90`, key),
+    ]);
+  } catch {
+    sendError(res, 502, "upstream_unreachable", "Could not reach CoinGecko. Please try again shortly.");
+    return;
+  }
+
+  if (!ohlcvResult.ok) {
+    if (ohlcvResult.status === 404) {
+      sendError(res, 404, "token_not_found", "CoinGecko has no Solana OHLCV data for that mint address.");
+    } else if (ohlcvResult.status === 429) {
+      sendError(res, 429, "rate_limited", "CoinGecko rate limit reached. Please wait and try again.");
+    } else if (ohlcvResult.status === 401 || ohlcvResult.status === 403) {
+      sendError(res, 502, "upstream_auth", "CoinGecko rejected the server's API key. Check the server configuration.");
+    } else {
+      sendError(res, 502, "upstream_error", `CoinGecko returned HTTP ${ohlcvResult.status}. Please try again shortly.`);
+    }
+    return;
+  }
+
+  const bars = normalizeOhlcv(
+    ohlcvResult.data?.data?.attributes?.ohlcv_list,
+  );
+  if (bars.length < 2) {
+    sendError(
+      res,
+      422,
+      "insufficient_data",
+      "CoinGecko returned fewer than 2 daily bars for this mint, so no backtest can run. Nothing was invented to fill the gap.",
+    );
+    return;
+  }
+
+  // Token name/symbol are enrichment only; missing stays null.
+  const attrs = tokenResult.ok
+    ? tokenResult.data?.data?.attributes
+    : null;
+  const metaBase = ohlcvResult.data?.meta?.base;
+  backtestResponse(res, {
+    source: "live",
+    mint,
+    name: attrs?.name ?? metaBase?.name ?? null,
+    symbol: attrs?.symbol ?? metaBase?.symbol ?? null,
+    bars,
+    config,
+    extra: {},
+  });
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.pathname === "/api/health") {
+      if (req.method !== "GET") return sendError(res, 405, "method_not_allowed", "Use GET.");
+      return sendJson(res, 200, {
+        ok: true,
+        service: "paper-tail-lab",
+        coingeckoConfigured: Boolean(apiKey()),
+        sampleAvailable: existsSync(SAMPLE_PATH),
+        time: new Date().toISOString(),
+      });
+    }
+    if (url.pathname === "/api/backtest") {
+      if (req.method !== "POST") return sendError(res, 405, "method_not_allowed", "Use POST.");
+      return await handleBacktest(req, res);
+    }
+    if (url.pathname.startsWith("/api/")) {
+      return sendError(res, 404, "not_found", "Unknown API route.");
+    }
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      return sendError(res, 405, "method_not_allowed", "Use GET.");
+    }
+    return await serveStatic(req, res, url.pathname);
+  } catch {
+    if (!res.headersSent) sendError(res, 500, "internal_error", "Unexpected server error.");
+    return undefined;
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`Paper Tail Lab listening on http://localhost:${PORT}`);
+  console.log(`CoinGecko API key configured: ${Boolean(apiKey())}`);
+});

@@ -1,0 +1,13 @@
+{
+  "name": "paper-tail-lab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Solana long-tail paper trading / backtest lab: three strategies on CoinGecko daily OHLCV, with risk limits and a kill switch. No wallet, no real trades.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  }
+}
