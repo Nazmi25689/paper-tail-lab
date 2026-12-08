@@ -7,9 +7,9 @@
 import { PAPER_BOT_INITIAL, paperBotReducer } from "/engine.mjs";
 
 const COLORS = {
-  "buy-hold": "#2dd4ee",
-  "sma-momentum": "#a78bfa",
-  "mean-reversion": "#fbbf24",
+  "buy-hold": "#d81b8c",
+  "sma-momentum": "#e85d04",
+  "mean-reversion": "#0090c1",
 };
 const CONFIG_FIELDS = [
   "initialCapital",
@@ -286,8 +286,8 @@ function drawChart(result) {
   const x = (i) => pad.l + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW);
   const y = (v) => pad.t + (1 - (v - min) / (max - min)) * plotH;
 
-  ctx.strokeStyle = "#3a3470";
-  ctx.fillStyle = "#b9b3e0";
+  ctx.strokeStyle = "#b9d9f2";
+  ctx.fillStyle = "#47617f";
   ctx.font = "11px system-ui, sans-serif";
   ctx.lineWidth = 1;
   for (let g = 0; g <= 4; g += 1) {
@@ -299,14 +299,14 @@ function drawChart(result) {
     ctx.fillText(fmtUsd(v), 6, y(v) + 4);
   }
   // Starting-capital reference line.
-  ctx.strokeStyle = "#fbbf24";
+  ctx.strokeStyle = "#12355b";
   ctx.setLineDash([5, 5]);
   ctx.beginPath();
   ctx.moveTo(pad.l, y(result.config.initialCapital));
   ctx.lineTo(width - pad.r, y(result.config.initialCapital));
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.fillStyle = "#b9b3e0";
+  ctx.fillStyle = "#47617f";
   ctx.fillText(result.startDate, pad.l, height - 10);
   const endLabel = result.endDate;
   ctx.fillText(endLabel, width - pad.r - ctx.measureText(endLabel).width, height - 10);

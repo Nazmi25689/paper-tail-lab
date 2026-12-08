@@ -10,25 +10,46 @@
 <body>
 <header class="hero">
   <div class="hero-inner">
-    <p class="eyebrow">Solana long-tail · paper trading / backtest lab</p>
-    <h1>Paper Tail Lab</h1>
-    <p class="lede">Paste a Solana mint. We pull up to 90 days of daily OHLCV from
-      CoinGecko and run the <strong>same price series</strong> through three strategies —
-      Buy &amp; Hold, SMA momentum, and mean reversion — under one set of risk limits,
-      so the comparison is apples to apples.</p>
-    <ul class="badges">
-      <li>Paper only — no real trades</li>
-      <li>Read-only Solana RPC check</li>
-      <li>No wallet connection</li>
-      <li>No signing, ever</li>
-      <li>Not investment advice</li>
-    </ul>
+    <div class="hero-copy">
+      <p class="lab-note">Solana long-tail paper lab notebook</p>
+      <h1>Paper Tail Lab</h1>
+      <p class="lede">Paste a Solana mint. We pull up to 90 days of daily OHLCV from
+        CoinGecko and run the <strong>same price series</strong> through three strategies —
+        Buy &amp; Hold, SMA momentum, and mean reversion — under one set of risk limits,
+        so the comparison is apples to apples.</p>
+      <ul class="badges">
+        <li>Paper only — no real trades</li>
+        <li>Read-only Solana RPC check</li>
+        <li>No wallet connection</li>
+        <li>No signing, ever</li>
+        <li>Not investment advice</li>
+      </ul>
+    </div>
+    <figure class="curve-sheet" aria-label="Three experiment curves, one per strategy, drawn on graph paper">
+      <svg viewBox="0 0 560 270" role="img" aria-hidden="true" focusable="false">
+        <line class="axis" x1="44" y1="18" x2="44" y2="228"/>
+        <line class="axis" x1="44" y1="228" x2="536" y2="228"/>
+        <line class="start-line" x1="44" y1="176" x2="536" y2="176"/>
+        <path class="curve curve-magenta" pathLength="100" d="M44 176 C110 150, 150 196, 205 158 S320 84, 385 112 S490 58, 528 44"/>
+        <path class="curve curve-orange" pathLength="100" d="M44 176 C105 186, 145 138, 200 142 S300 188, 360 140 S480 96, 528 104"/>
+        <path class="curve curve-cyan" pathLength="100" d="M44 176 C100 132, 160 120, 215 150 S330 196, 395 158 S490 138, 528 150"/>
+        <circle class="end-dot dot-magenta" cx="528" cy="44" r="6"/>
+        <circle class="end-dot dot-orange" cx="528" cy="104" r="6"/>
+        <circle class="end-dot dot-cyan" cx="528" cy="150" r="6"/>
+      </svg>
+      <figcaption>
+        <span class="chip chip-magenta">Buy &amp; Hold</span>
+        <span class="chip chip-orange">SMA momentum</span>
+        <span class="chip chip-cyan">Mean reversion</span>
+        <span class="curve-caption">three rules, one price series, fees &amp; risk limits on</span>
+      </figcaption>
+    </figure>
   </div>
 </header>
 
 <main>
-  <section class="card" aria-labelledby="run-h">
-    <h2 id="run-h">1 · Pick a token &amp; risk limits</h2>
+  <section class="sheet sheet-form" aria-labelledby="run-h">
+    <h2 id="run-h"><span class="step step-magenta" aria-hidden="true">1</span> Pick a token &amp; risk limits</h2>
     <form id="run-form">
       <label class="field wide">
         <span>Solana mint address</span>
@@ -55,7 +76,7 @@
       </div>
       <div class="actions">
         <button type="submit" id="run-btn" class="primary">Run backtest (live CoinGecko data)</button>
-        <button type="button" id="sample-btn">Load sample (BONK snapshot)</button>
+        <button type="button" id="sample-btn" class="sample">Load sample (BONK snapshot)</button>
       </div>
       <p class="hint">No API key on the server? The sample snapshot still runs the full
         engine offline. Live runs need the server's <code>COINGECKO_API_KEY</code> —
@@ -64,8 +85,8 @@
     </form>
   </section>
 
-  <section class="card hidden" id="results-card" aria-labelledby="results-h">
-    <h2 id="results-h">2 · Results</h2>
+  <section class="sheet sheet-results hidden" id="results-card" aria-labelledby="results-h">
+    <h2 id="results-h"><span class="step step-orange" aria-hidden="true">2</span> Results</h2>
     <p id="result-meta" class="meta"></p>
 
     <div id="onchain-panel" class="onchain hidden">
@@ -88,7 +109,7 @@
     <ul class="legend" id="legend"></ul>
     <p class="hint" id="warmup-note"></p>
 
-    <h3>Trade log</h3>
+    <h3 class="record-h">Trade log</h3>
     <div class="tabs" id="trade-tabs" role="tablist"></div>
     <div class="table-wrap">
       <table id="trade-table">
@@ -101,8 +122,8 @@
     </div>
   </section>
 
-  <section class="card hidden" id="bot-card" aria-labelledby="bot-h">
-    <h2 id="bot-h">3 · Paper bot &amp; kill switch</h2>
+  <section class="sheet sheet-bot hidden" id="bot-card" aria-labelledby="bot-h">
+    <h2 id="bot-h"><span class="step step-cyan" aria-hidden="true">3</span> Paper bot &amp; kill switch</h2>
     <p>Replay the selected strategy day by day, as if a bot were running it live
       with paper money. The <strong>kill switch</strong> halts the bot instantly and
       flattens the paper position; it cannot restart until you reset it.
@@ -125,7 +146,7 @@
     </dl>
   </section>
 
-  <section class="card" aria-labelledby="method-h">
+  <section class="sheet sheet-method" aria-labelledby="method-h">
     <h2 id="method-h">How to read this (method &amp; limits)</h2>
     <div class="cols">
       <div>
