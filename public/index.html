@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Tail Lab — Solana long-tail paper trading &amp; backtest lab</title>
+<meta name="description" content="Paste a Solana mint, backtest three strategies on CoinGecko daily OHLCV with risk limits and a kill switch. Paper only: no wallet, no real trades.">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="hero">
+  <div class="hero-inner">
+    <p class="eyebrow">Solana long-tail · paper trading / backtest lab</p>
+    <h1>Paper Tail Lab</h1>
+    <p class="lede">Paste a Solana mint. We pull up to 90 days of daily OHLCV from
+      CoinGecko and run the <strong>same price series</strong> through three strategies —
+      Buy &amp; Hold, SMA momentum, and mean reversion — under one set of risk limits,
+      so the comparison is apples to apples.</p>
+    <ul class="badges">
+      <li>Paper only — no real trades</li>
+      <li>No wallet connection</li>
+      <li>No signing, ever</li>
+      <li>Not investment advice</li>
+    </ul>
+  </div>
+</header>
+
+<main>
+  <section class="card" aria-labelledby="run-h">
+    <h2 id="run-h">1 · Pick a token &amp; risk limits</h2>
+    <form id="run-form">
+      <label class="field wide">
+        <span>Solana mint address</span>
+        <input id="mint" type="text" spellcheck="false" autocomplete="off"
+          placeholder="e.g. So11111111111111111111111111111111111111112">
+      </label>
+      <div class="grid">
+        <label class="field"><span>Paper capital (USD)</span>
+          <input id="cfg-initialCapital" type="number" min="100" max="1000000" step="100" value="10000"></label>
+        <label class="field"><span>Max position (% of equity)</span>
+          <input id="cfg-maxPositionPct" type="number" min="1" max="100" step="1" value="50"></label>
+        <label class="field"><span>Stop-loss (% from entry, 0 = off)</span>
+          <input id="cfg-stopLossPct" type="number" min="0" max="90" step="0.5" value="12"></label>
+        <label class="field"><span>Fee per fill (%)</span>
+          <input id="cfg-feePct" type="number" min="0" max="5" step="0.05" value="0"></label>
+        <label class="field"><span>SMA fast (days)</span>
+          <input id="cfg-smaFast" type="number" min="2" max="60" step="1" value="7"></label>
+        <label class="field"><span>SMA slow (days)</span>
+          <input id="cfg-smaSlow" type="number" min="3" max="120" step="1" value="21"></label>
+        <label class="field"><span>Mean-reversion SMA (days)</span>
+          <input id="cfg-meanRevPeriod" type="number" min="2" max="90" step="1" value="14"></label>
+        <label class="field"><span>Mean-reversion dip threshold (%)</span>
+          <input id="cfg-meanRevThresholdPct" type="number" min="0.1" max="50" step="0.5" value="5"></label>
+      </div>
+      <div class="actions">
+        <button type="submit" id="run-btn" class="primary">Run backtest (live CoinGecko data)</button>
+        <button type="button" id="sample-btn">Load sample (BONK snapshot)</button>
+      </div>
+      <p class="hint">No API key on the server? The sample snapshot still runs the full
+        engine offline. Live runs need the server's <code>COINGECKO_API_KEY</code> —
+        it never reaches your browser.</p>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <section class="card hidden" id="results-card" aria-labelledby="results-h">
+    <h2 id="results-h">2 · Results</h2>
+    <p id="result-meta" class="meta"></p>
+    <div class="table-wrap">
+      <table id="compare-table">
+        <thead><tr>
+          <th>Strategy</th><th>Final equity</th><th>Total return</th>
+          <th>Max drawdown</th><th>Volatility (ann.)</th>
+          <th>Trades</th><th>Win rate</th><th>Time in market</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <canvas id="chart" height="320" aria-label="Equity curves for the three strategies"></canvas>
+    <ul class="legend" id="legend"></ul>
+    <p class="hint" id="warmup-note"></p>
+
+    <h3>Trade log</h3>
+    <div class="tabs" id="trade-tabs" role="tablist"></div>
+    <div class="table-wrap">
+      <table id="trade-table">
+        <thead><tr>
+          <th>Date</th><th>Side</th><th>Price (USD)</th><th>Units</th>
+          <th>Notional (USD)</th><th>Reason</th><th>Round-trip P&amp;L</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card hidden" id="bot-card" aria-labelledby="bot-h">
+    <h2 id="bot-h">3 · Paper bot &amp; kill switch</h2>
+    <p>Replay the selected strategy day by day, as if a bot were running it live
+      with paper money. The <strong>kill switch</strong> halts the bot instantly and
+      flattens the paper position; it cannot restart until you reset it.
+      This is a front-end simulation only — nothing is connected to a wallet
+      and no order exists anywhere.</p>
+    <div class="bot-controls">
+      <label class="field"><span>Strategy</span>
+        <select id="bot-strategy"></select></label>
+      <button type="button" id="bot-start" class="primary">Start</button>
+      <button type="button" id="bot-pause">Pause</button>
+      <button type="button" id="bot-step">Step 1 day</button>
+      <button type="button" id="bot-kill" class="danger">⛔ Kill switch</button>
+      <button type="button" id="bot-reset">Reset</button>
+    </div>
+    <dl class="bot-state">
+      <div><dt>Status</dt><dd id="bot-status">idle</dd></div>
+      <div><dt>Day</dt><dd id="bot-day">—</dd></div>
+      <div><dt>Paper equity</dt><dd id="bot-equity">—</dd></div>
+      <div><dt>Paper position</dt><dd id="bot-position">flat</dd></div>
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="method-h">
+    <h2 id="method-h">How to read this (method &amp; limits)</h2>
+    <div class="cols">
+      <div>
+        <h3>Backtest ≠ paper trading</h3>
+        <p>A <strong>backtest</strong> replays history: the result above is what these
+          rules <em>would have</em> done on past daily closes. <strong>Paper trading</strong>
+          runs the same rules forward on live prices with pretend money. The replay
+          in section 3 mimics the paper-trading experience, but on historical bars.
+          Neither one is real trading, and neither predicts the future.</p>
+        <h3>Execution model</h3>
+        <ul>
+          <li>Daily closes only. A signal from day <em>i</em>'s close fills at day
+            <em>i+1</em>'s close — no look-ahead. Buy &amp; Hold fills at the first close.</li>
+          <li>Every entry is capped at your max-position % of current equity,
+            including Buy &amp; Hold, so strategies compete under the same risk budget.</li>
+          <li>Active strategies exit at the daily close once down your stop-loss %
+            from entry; after a stop-out they must see their entry signal switch
+            off before buying again. Buy &amp; Hold has no stop-loss (passive benchmark).</li>
+          <li>Fractional units; optional flat fee per fill.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>What is <em>not</em> modelled</h3>
+        <ul>
+          <li>Slippage, spread, pool depth / price impact, MEV, failed transactions.</li>
+          <li>Intraday moves: a stop-loss checked on daily closes can fill far below
+            the stop level on a gap down. Long-tail tokens gap a lot.</li>
+          <li>Survivorship and selection bias: you picked this token knowing it exists;
+            the graveyard of dead mints is not in the sample.</li>
+          <li>Parameter overfitting: tuning SMA windows until history looks good is
+            curve-fitting, not edge.</li>
+        </ul>
+        <h3>Risk limits are the point</h3>
+        <p>Position caps, stop-losses and a kill switch do not make a bad strategy
+          good. They bound how much a bad strategy — or a bad day — can lose.
+          Try tightening them and watch drawdown, not just return.</p>
+      </div>
+    </div>
+    <p class="disclaimer"><strong>Not investment advice.</strong> Paper Tail Lab is an
+      educational simulation. Simulated results do not represent actual trading and
+      do not guarantee future results. Long-tail Solana tokens are extremely volatile
+      and can go to zero; never trade money you cannot afford to lose.</p>
+  </section>
+</main>
+
+<footer>
+  <p>Market data by <a href="https://www.coingecko.com" rel="noopener">CoinGecko</a>
+    (Onchain API, Solana network). Solana is read-only here: mint addresses are
+    validated and token data is fetched — no wallet, no signing, no transactions.</p>
+</footer>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>
