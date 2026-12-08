@@ -94,6 +94,22 @@ thead th { color: var(--muted); font-weight: 600; }
 .bot-state dt { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; }
 .bot-state dd { margin: .25rem 0 0; font-size: 1.15rem; font-weight: 700; }
 .bot-state dd.killed { color: var(--bad); }
+.onchain {
+  border: 1px solid var(--line); border-radius: 14px; padding: 1rem 1.1rem;
+  margin: 1rem 0; background: rgba(45, 212, 238, .05);
+}
+.onchain h3 { margin: 0 0 .3rem; color: var(--cyan); }
+.onchain-grid {
+  display: grid; gap: .8rem; margin: .8rem 0 0;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.onchain-grid div { background: #17143a; border: 1px solid var(--line); border-radius: 12px; padding: .7rem .9rem; }
+.onchain-grid dt { color: var(--muted); font-size: .75rem; text-transform: uppercase; letter-spacing: .08em; }
+.onchain-grid dd { margin: .25rem 0 0; font-size: 1.05rem; font-weight: 700; overflow-wrap: anywhere; }
+.onchain-checks { list-style: none; padding: 0; margin: .9rem 0 0; display: grid; gap: .4rem; font-size: .9rem; line-height: 1.45; }
+.onchain-checks .check-ok span { color: var(--good); font-weight: 800; }
+.onchain-checks .check-warn span { color: var(--amber); font-weight: 800; }
+.onchain-checks .check-unavailable { color: var(--muted); }
 .cols { display: grid; gap: 1.4rem; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); line-height: 1.55; }
 .cols h3 { color: var(--cyan); }
 .disclaimer {

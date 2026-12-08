@@ -18,6 +18,7 @@
       so the comparison is apples to apples.</p>
     <ul class="badges">
       <li>Paper only — no real trades</li>
+      <li>Read-only Solana RPC check</li>
       <li>No wallet connection</li>
       <li>No signing, ever</li>
       <li>Not investment advice</li>
@@ -66,6 +67,13 @@
   <section class="card hidden" id="results-card" aria-labelledby="results-h">
     <h2 id="results-h">2 · Results</h2>
     <p id="result-meta" class="meta"></p>
+
+    <div id="onchain-panel" class="onchain hidden">
+      <h3>On-chain check — Solana mainnet-beta (read-only RPC)</h3>
+      <p class="hint" id="onchain-note"></p>
+      <dl class="onchain-grid" id="onchain-grid"></dl>
+      <ul class="onchain-checks" id="onchain-checks"></ul>
+    </div>
     <div class="table-wrap">
       <table id="compare-table">
         <thead><tr>
@@ -165,8 +173,10 @@
 
 <footer>
   <p>Market data by <a href="https://www.coingecko.com" rel="noopener">CoinGecko</a>
-    (Onchain API, Solana network). Solana is read-only here: mint addresses are
-    validated and token data is fetched — no wallet, no signing, no transactions.</p>
+    (Onchain API, Solana network). On-chain facts come from read-only Solana
+    JSON-RPC (<code>getTokenSupply</code> / <code>getAccountInfo</code> on
+    mainnet-beta) and are cross-checked against the CoinGecko data above.
+    Solana is read-only here — no wallet, no signing, no transactions.</p>
 </footer>
 
 <script type="module" src="/app.js"></script>

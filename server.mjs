@@ -1,8 +1,10 @@
 // Paper Tail Lab server: zero-dependency Node.js 20+.
 // Serves the static UI plus a small JSON API. The CoinGecko API key is
 // read from the server environment / .env only; it is never sent to the
-// browser, logged, or included in error responses. No wallet is ever
-// connected and no order is ever placed: this is a paper/backtest lab.
+// browser, logged, or included in error responses. Solana access is
+// read-only JSON-RPC (getTokenSupply / getAccountInfo on mainnet-beta,
+// see src/solana.mjs): no wallet is ever connected, nothing is signed,
+// and no order is ever placed — this is a paper/backtest lab.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
@@ -13,6 +15,12 @@ import {
   normalizeOhlcv,
   runBacktest,
 } from "./src/backtest.mjs";
+import {
+  SOLANA_CLUSTER,
+  SOLANA_RPC_URL_DEFAULT,
+  buildOnchainReport,
+  fetchSolanaOnchain,
+} from "./src/solana.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = join(ROOT, "public");
@@ -48,6 +56,24 @@ const PORT = Number(process.env.PORT) || 3000;
 function apiKey() {
   const key = process.env.COINGECKO_API_KEY;
   return typeof key === "string" && key.trim() ? key.trim() : null;
+}
+
+// Read-only Solana RPC endpoint. Defaults to the public mainnet-beta
+// endpoint (no key, no cost); SOLANA_RPC_URL can point at a private
+// provider. The value is never sent to the browser (it may embed a key).
+function solanaRpcUrl() {
+  const url = process.env.SOLANA_RPC_URL;
+  return typeof url === "string" && url.trim()
+    ? url.trim()
+    : SOLANA_RPC_URL_DEFAULT;
+}
+
+// On-chain enrichment for a backtest response. Never rejects: RPC
+// failure degrades to status "unavailable"/"partial" in the payload and
+// the backtest result is unaffected.
+async function onchainReport(mint, market) {
+  const onchain = await fetchSolanaOnchain(mint, { rpcUrl: solanaRpcUrl() });
+  return buildOnchainReport(onchain, market);
 }
 
 const MIME = {
@@ -157,7 +183,7 @@ function loadSample() {
   return JSON.parse(readFileSync(SAMPLE_PATH, "utf8"));
 }
 
-function backtestResponse(res, { source, mint, name, symbol, bars, config, extra }) {
+function backtestResponse(res, { source, mint, name, symbol, bars, config, extra, onchain }) {
   let result;
   try {
     result = runBacktest(bars, config ?? {});
@@ -176,6 +202,7 @@ function backtestResponse(res, { source, mint, name, symbol, bars, config, extra
     symbol: symbol ?? null,
     bars: bars.map(({ date, close, volume }) => ({ date, close, volume })),
     ...extra,
+    onchain: onchain ?? null,
     result,
   });
 }
@@ -199,13 +226,22 @@ async function handleBacktest(req, res) {
       sendError(res, 500, "sample_missing", "Bundled sample snapshot is missing.");
       return;
     }
+    const sampleBars = normalizeOhlcv(sample.ohlcv_list);
+    // The backtest itself is offline; the on-chain panel still tries a
+    // live read-only RPC check for the sample mint and degrades quietly
+    // if the endpoint is unreachable.
+    const sampleOnchain = await onchainReport(sample.mint, {
+      priceUsd: sampleBars.length ? sampleBars[sampleBars.length - 1].close : null,
+      priceSource: "CoinGecko sample snapshot (last close)",
+    });
     backtestResponse(res, {
       source: "sample",
       mint: sample.mint,
       name: sample.name,
       symbol: sample.symbol,
-      bars: normalizeOhlcv(sample.ohlcv_list),
+      bars: sampleBars,
       config,
+      onchain: sampleOnchain,
       extra: {
         sample: {
           fetchedAt: sample.fetchedAt,
@@ -241,6 +277,9 @@ async function handleBacktest(req, res) {
   }
 
   const encoded = encodeURIComponent(mint);
+  // Read-only on-chain check runs in parallel with CoinGecko; it never
+  // rejects, so it cannot fail the backtest.
+  const onchainPromise = fetchSolanaOnchain(mint, { rpcUrl: solanaRpcUrl() });
   let tokenResult;
   let ohlcvResult;
   try {
@@ -284,6 +323,14 @@ async function handleBacktest(req, res) {
     ? tokenResult.data?.data?.attributes
     : null;
   const metaBase = ohlcvResult.data?.meta?.base;
+  const onchain = buildOnchainReport(await onchainPromise, {
+    priceUsd: attrs?.price_usd ?? bars[bars.length - 1].close,
+    fdvUsd: attrs?.fdv_usd ?? null,
+    marketCapUsd: attrs?.market_cap_usd ?? null,
+    priceSource: attrs?.price_usd
+      ? "CoinGecko token endpoint"
+      : "CoinGecko OHLCV (last close)",
+  });
   backtestResponse(res, {
     source: "live",
     mint,
@@ -291,6 +338,7 @@ async function handleBacktest(req, res) {
     symbol: attrs?.symbol ?? metaBase?.symbol ?? null,
     bars,
     config,
+    onchain,
     extra: {},
   });
 }
@@ -304,6 +352,7 @@ const server = createServer(async (req, res) => {
         ok: true,
         service: "paper-tail-lab",
         coingeckoConfigured: Boolean(apiKey()),
+        solanaRpc: `${SOLANA_CLUSTER} (read-only)`,
         sampleAvailable: existsSync(SAMPLE_PATH),
         time: new Date().toISOString(),
       });
@@ -328,4 +377,11 @@ const server = createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(`Paper Tail Lab listening on http://localhost:${PORT}`);
   console.log(`CoinGecko API key configured: ${Boolean(apiKey())}`);
+  console.log(
+    `Solana RPC: ${SOLANA_CLUSTER} read-only via ${
+      solanaRpcUrl() === SOLANA_RPC_URL_DEFAULT
+        ? "api.mainnet-beta.solana.com"
+        : "custom SOLANA_RPC_URL"
+    }`,
+  );
 });

@@ -27,7 +27,7 @@ Requires Node.js 20+. Zero dependencies — nothing to install.
 ```bash
 cp .env.example .env   # then put your CoinGecko Pro API key in .env
 npm start              # http://localhost:3000
-npm test               # node --test, 16 tests
+npm test               # node --test, 26 tests
 ```
 
 `.env.example` contains only a placeholder. The real key is read by the
@@ -35,7 +35,9 @@ server from the `COINGECKO_API_KEY` environment variable (or `.env`) and is
 never sent to the browser, logged, or committed (`.env` is git-ignored).
 
 **No key?** Click **“Load sample (BONK snapshot)”** in the UI. It runs the
-identical engine on `data/sample-bonk.json`, a real CoinGecko snapshot of
+identical engine on `data/sample-bonk.json` (the on-chain panel still
+tries a live read-only RPC check for the sample mint and degrades
+quietly offline), a real CoinGecko snapshot of
 Bonk (`DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263`) fetched 2026-12-08:
 **90 daily bars** stored exactly as returned, nothing invented or
 interpolated, so all three strategies trade on the sample.
@@ -57,12 +59,38 @@ is attributed to [CoinGecko](https://www.coingecko.com) in the UI footer.
 
 ## How Solana is integrated
 
-Read-only. The input is a Solana mint address, validated server-side as
-base58 decoding to exactly 32 bytes, and all market data is for Solana
-tokens (`networks/solana`). There is deliberately **no wallet connection,
-no signing, and no transaction submission** anywhere in the codebase — the
-“bot” is a front-end replay of historical bars with pretend money, and the
-kill switch only stops that simulation.
+Real, read-only JSON-RPC against Solana **mainnet-beta**
+(`https://api.mainnet-beta.solana.com`, no key, no cost; override with the
+`SOLANA_RPC_URL` environment variable to use a private provider — the URL
+is never sent to the browser, since it may embed a key). For every
+backtest — live mint or the BONK sample — the server queries the mint
+being tested with exactly two read methods, enforced by a frozen
+allow-list in `src/solana.mjs`:
+
+- `getTokenSupply` — total supply (raw amount string kept verbatim,
+  supplies exceed `Number.MAX_SAFE_INTEGER`), decimals, UI amount, slot.
+- `getAccountInfo` (`jsonParsed`) — whether the mint account exists,
+  its owning program (SPL Token vs Token-2022), decimals, raw supply,
+  and the **mint authority** / **freeze authority** (renounced = `null`).
+
+The results are cross-checked against each other (supply and decimals
+must agree across the two reads) and against the CoinGecko market data:
+**implied FDV = on-chain supply × CoinGecko price** is compared with
+CoinGecko's reported FDV, and a still-live mint/freeze authority is
+flagged as a warning, not hidden. The UI shows this as the "On-chain
+check" panel above the strategy comparison; checks that cannot run say
+`unavailable` instead of passing silently.
+
+**Graceful degradation:** the public endpoint is rate-limited, so RPC
+failure is non-fatal by design. If one read fails the panel shows
+`partial` data; if both fail (or time out after 6s) it reports
+`unavailable` and the backtest result is completely unaffected. Nothing
+on-chain is ever invented to fill a gap.
+
+There is deliberately **no wallet connection, no signing, and no
+transaction submission** anywhere in the codebase — the only RPC methods
+that can be sent are the two reads above, and the "bot" is a front-end
+replay of historical bars with pretend money.
 
 ## Backtest method & limitations
 
@@ -85,12 +113,16 @@ kill switch only stops that simulation.
 
 ## API
 
-- `GET /api/health` → `{ ok, service, coingeckoConfigured, sampleAvailable, time }`
+- `GET /api/health` → `{ ok, service, coingeckoConfigured, solanaRpc, sampleAvailable, time }`
 - `POST /api/backtest` with `{ "mint": "<solana mint>", "config": { ... } }`
   for live data, or `{ "useSample": true, "config": { ... } }` for the
   bundled snapshot. Config fields (all optional): `initialCapital`,
   `maxPositionPct`, `stopLossPct`, `feePct`, `smaFast`, `smaSlow`,
   `meanRevPeriod`, `meanRevThresholdPct`. Out-of-range values → HTTP 400.
+  The response includes an `onchain` report (see above): `status`
+  (`ok` / `partial` / `unavailable`), `supply`, `mintAccount`,
+  `impliedFdvUsd`, `fdvDiffPct`, and the `checks` list. RPC failure
+  never fails the backtest.
 
 ## Sample output
 
@@ -116,9 +148,12 @@ predict future returns.
 server.mjs            zero-dependency Node server + JSON API
 src/backtest.mjs      pure engine: OHLCV normalisation, 3 strategies,
                       risk limits, metrics, kill-switch state machine
+src/solana.mjs        read-only Solana JSON-RPC (mainnet-beta):
+                      getTokenSupply + getAccountInfo, cross-checks
+                      vs CoinGecko, graceful degradation
 public/               index.html + styles.css + app.js (canvas chart)
 data/sample-bonk.json  real CoinGecko BONK snapshot (see note above)
-test/                 node --test suite for the engine
+test/                 node --test suite (engine + mocked Solana RPC)
 docs/                 submission draft
 ```
 

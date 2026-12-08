@@ -1,6 +1,9 @@
 // Paper Tail Lab front end. Talks only to this server's /api/backtest;
-// the CoinGecko key never reaches the browser. The kill-switch state
-// machine is imported from the same pure engine the server and tests use.
+// the CoinGecko key never reaches the browser, and neither does any
+// Solana RPC credential — the server does the read-only mainnet-beta
+// JSON-RPC reads and returns the cross-check report in the response.
+// The kill-switch state machine is imported from the same pure engine
+// the server and tests use.
 import { PAPER_BOT_INITIAL, paperBotReducer } from "/engine.mjs";
 
 const COLORS = {
@@ -41,6 +44,22 @@ function pctCell(v) {
 function fmtPrice(v) {
   if (v === null || v === undefined) return "—";
   return v >= 1 ? v.toFixed(4) : v.toPrecision(4);
+}
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[c]);
+}
+function fmtCompact(v) {
+  if (v === null || v === undefined) return "—";
+  return v.toLocaleString("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 3,
+  });
+}
+function shortAddr(v) {
+  if (!v) return "—";
+  return v.length > 14 ? `${v.slice(0, 6)}…${v.slice(-6)}` : v;
 }
 
 function readConfig() {
@@ -106,6 +125,7 @@ function renderResults(data) {
       `(limit=${data.sample.requestedLimitDays} requested, ${data.sample.barsReturned} bars returned).`;
   }
   $("result-meta").textContent = meta;
+  renderOnchain(data.onchain);
 
   const tbody = $("compare-table").querySelector("tbody");
   tbody.innerHTML = result.strategies
@@ -140,6 +160,61 @@ function renderResults(data) {
   renderTradeTabs(result);
   drawChart(result);
   resetBot(result);
+}
+
+// Read-only Solana RPC report from the server. When the public endpoint
+// is unreachable the panel says so plainly — the backtest above is
+// unaffected and nothing on-chain is invented to fill the gap.
+function renderOnchain(onchain) {
+  const panel = $("onchain-panel");
+  if (!onchain) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  const { supply, mintAccount, market } = onchain;
+  const slot = supply?.slot ?? mintAccount?.slot ?? null;
+  $("onchain-note").textContent =
+    onchain.status === "unavailable"
+      ? `Solana RPC (${onchain.endpoint}) did not answer, so no on-chain check this run. The backtest is unaffected.`
+      : `${onchain.cluster} via ${onchain.endpoint}` +
+        (slot !== null ? ` · slot ${slot.toLocaleString("en-US")}` : "") +
+        (onchain.status === "partial"
+          ? " · partial data — one RPC read failed, see checks below."
+          : "") +
+        " Read-only: no wallet, no signing, no transactions.";
+
+  const authority = (v) => (v ? `set (${shortAddr(v)})` : "renounced (null)");
+  const cells = [
+    ["Total supply (on-chain)", supply ? fmtCompact(supply.uiAmount) : "—"],
+    ["Decimals", supply?.decimals ?? mintAccount?.decimals ?? "—"],
+    ["Token program", mintAccount?.program ?? "—"],
+    [
+      "Mint authority",
+      mintAccount?.isMint ? authority(mintAccount.mintAuthority) : "—",
+    ],
+    [
+      "Freeze authority",
+      mintAccount?.isMint ? authority(mintAccount.freezeAuthority) : "—",
+    ],
+    [
+      "Price (CoinGecko)",
+      market?.priceUsd != null ? `$${fmtPrice(market.priceUsd)}` : "—",
+    ],
+    ["Implied FDV (supply × price)", fmtUsd(onchain.impliedFdvUsd)],
+    ["CoinGecko FDV", fmtUsd(market?.fdvUsd)],
+  ];
+  $("onchain-grid").innerHTML = cells
+    .map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`)
+    .join("");
+
+  const marks = { ok: "✓", warn: "⚠", unavailable: "—" };
+  $("onchain-checks").innerHTML = (onchain.checks ?? [])
+    .map(
+      (c) =>
+        `<li class="check-${esc(c.status)}"><span aria-hidden="true">${marks[c.status] ?? "—"}</span> <strong>${esc(c.label)}:</strong> ${esc(c.detail)}</li>`,
+    )
+    .join("");
 }
 
 function renderTradeTabs(result) {
