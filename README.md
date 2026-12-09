@@ -24,6 +24,14 @@ ever placed. This is an educational simulation, **not investment advice**.
 
 <https://paper-tail-lab-production.up.railway.app/> — no key needed: click "Load sample (BONK snapshot)". Health check: `/api/health`.
 
+## Screenshots
+
+Use **Load sample (BONK snapshot)** to reproduce the results shown below without an API key.
+
+![Paper Tail Lab home screen](docs/screenshots/home.png)
+
+![BONK sample backtest results](docs/screenshots/sample-results.png)
+
 ## Quick start
 
 Requires Node.js 20+. Zero dependencies — nothing to install.
