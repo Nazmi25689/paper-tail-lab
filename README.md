@@ -14,8 +14,8 @@ annualised volatility, trade count, win rate, time in market, and a full
 trade log per strategy. Risk controls are first-class: a **max-position cap**
 (% of equity per entry, applied to all three strategies including the
 benchmark), a **stop-loss** (% from entry, active strategies), an optional
-per-fill fee, and a **kill switch** on the paper-bot replay that halts the
-simulation and flattens the paper position until reset.
+per-fill fee. A historical replay shows how exposure changed over the
+selected window; **Stop replay** freezes the display without simulating a sale.
 
 **Paper only.** No wallet is connected, nothing is signed, and no order is
 ever placed. This is an educational simulation, **not investment advice**.
@@ -26,7 +26,9 @@ ever placed. This is an educational simulation, **not investment advice**.
 
 ## Screenshots
 
-Use **Load sample (BONK snapshot)** to reproduce the results shown below without an API key.
+Use **Load sample (BONK snapshot)** to try this flow without an API key.
+The screenshot shows an earlier run; current sample results use finalized
+candles only and are listed below.
 
 ![Paper Tail Lab home screen](docs/screenshots/home.png)
 
@@ -39,7 +41,7 @@ Requires Node.js 20+. Zero dependencies — nothing to install.
 ```bash
 cp .env.example .env   # then put your CoinGecko Pro API key in .env
 npm start              # http://localhost:3000
-npm test               # node --test, 26 tests
+npm test               # node --test
 ```
 
 `.env.example` contains only a placeholder. The real key is read by the
@@ -51,8 +53,9 @@ identical engine on `data/sample-bonk.json` (the on-chain panel still
 tries a live read-only RPC check for the sample mint and degrades
 quietly offline), a real CoinGecko snapshot of
 Bonk (`DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263`) fetched 2026-12-08:
-**90 daily bars** stored exactly as returned, nothing invented or
-interpolated, so all three strategies trade on the sample.
+**90 daily bars** are stored exactly as returned. The candle still open
+at the recorded capture time is excluded, leaving 89 completed UTC days
+for the backtest; no prices are interpolated.
 
 ## How CoinGecko API is used
 
@@ -65,9 +68,15 @@ Server-side only, with the `x-cg-pro-api-key` header against
 - `GET /api/v3/onchain/networks/solana/tokens/{mint}` — token name/symbol
   for display only; if it fails, those fields stay `null`, never faked.
 
-Rows with a missing/non-positive close are dropped, never interpolated.
-Fewer than 2 usable bars returns HTTP 422 with an explanation. Market data
-is attributed to [CoinGecko](https://www.coingecko.com) in the UI footer.
+Rows with a missing/non-positive close and non-UTC-daily timestamps are
+dropped. Open UTC candles are excluded using the request start time for
+live data and the recorded capture time for the sample. CoinGecko omits
+days without swaps. To keep lookbacks, exposure and annualised volatility
+on a calendar-day basis, the engine uses only the latest consecutive run
+of closed daily candles; it reports gaps and earlier candles left out,
+and never fills in prices. Fewer than 2 candles in that run returns HTTP
+422. Market data is attributed to [CoinGecko](https://www.coingecko.com)
+in the UI footer.
 
 ## How Solana is integrated
 
@@ -134,19 +143,22 @@ replay of historical bars with pretend money.
   The response includes an `onchain` report (see above): `status`
   (`ok` / `partial` / `unavailable`), `supply`, `mintAccount`,
   `impliedFdvUsd`, `fdvDiffPct`, and the `checks` list. RPC failure
-  never fails the backtest.
+  never fails the backtest. The additive `history` object reports
+  `unclosedBars`, `missingDays` within the returned closed history,
+  `excludedOlderBars` before the latest consecutive run, and
+  `nonDailyBars` whose timestamps do not align to UTC midnight.
 
 ## Sample output
 
 `POST /api/backtest` with `{ "useSample": true }` and default config
 ($10,000 paper capital, 50% max position, 12% stop-loss), run 2026-12-08
-against the bundled BONK snapshot (90 daily bars):
+against the bundled BONK snapshot (89 completed daily bars):
 
 | Strategy | Final equity | Return | Max drawdown | Volatility (ann.) | Trades | Win rate |
 |---|---|---|---|---|---|---|
-| Buy & Hold | $8,649.06 | −13.51% | −33.93% | 48.2% | 1 | — |
-| SMA Momentum (7/21) | $9,317.47 | −6.83% | −8.73% | 12.0% | 2 | 0% |
-| Mean Reversion (14d, −5%) | $7,746.75 | −22.53% | −24.89% | 30.4% | 8 | 0% |
+| Buy & Hold | $8,645.42 | −13.55% | −33.93% | 48.5% | 1 | — |
+| SMA Momentum (7/21) | $9,317.47 | −6.83% | −8.73% | 12.1% | 2 | 0% |
+| Mean Reversion (14d, −5%) | $7,746.75 | −22.53% | −24.89% | 30.6% | 8 | 0% |
 
 Every strategy lost money on this window — that is the honest result, and
 exactly why the lab exists: the risk-capped SMA momentum lost the least and
@@ -159,7 +171,8 @@ predict future returns.
 ```
 server.mjs            zero-dependency Node server + JSON API
 src/backtest.mjs      pure engine: OHLCV normalisation, 3 strategies,
-                      risk limits, metrics, kill-switch state machine
+                      risk limits, metrics, replay state machine
+src/market-data.mjs   isolates optional CoinGecko metadata failures
 src/solana.mjs        read-only Solana JSON-RPC (mainnet-beta):
                       getTokenSupply + getAccountInfo, cross-checks
                       vs CoinGecko, graceful degradation
@@ -169,7 +182,7 @@ test/                 node --test suite (engine + mocked Solana RPC)
 docs/                 submission draft
 ```
 
-The browser imports the kill-switch reducer from the same
+The browser imports the replay reducer from the same
 `src/backtest.mjs` (served as `/engine.mjs`), so UI behaviour and unit
 tests share one source of truth.
 

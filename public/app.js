@@ -115,7 +115,7 @@ function renderResults(data) {
     .filter(Boolean)
     .join(" ");
   let meta =
-    `${label || data.mint} · ${result.bars} daily bars, ${result.startDate} → ${result.endDate} · ` +
+    `${label || data.mint} · ${result.bars} closed UTC daily bars, ${result.startDate} → ${result.endDate} · ` +
     `close ${fmtPrice(result.firstClose)} → ${fmtPrice(result.lastClose)} (${fmtPct(result.priceChangePct)}) · ` +
     `paper capital ${fmtUsd(result.config.initialCapital)}, max position ${result.config.maxPositionPct}%, ` +
     `stop-loss ${result.config.stopLossPct}%, fee ${result.config.feePct}%/fill.`;
@@ -123,6 +123,14 @@ function renderResults(data) {
     meta +=
       ` Sample snapshot fetched ${data.sample.fetchedAt} from CoinGecko ` +
       `(limit=${data.sample.requestedLimitDays} requested, ${data.sample.barsReturned} bars returned).`;
+  }
+  const history = data.history;
+  if (history) {
+    if (history.unclosedBars) meta += ` Excluded ${history.unclosedBars} unfinished daily candle(s).`;
+    if (history.missingDays) {
+      meta += ` Used only the latest consecutive run: ${history.missingDays} missing day(s) in the returned history, ${history.excludedOlderBars} earlier bar(s) excluded. No prices filled in.`;
+    }
+    if (history.nonDailyBars) meta += ` Excluded ${history.nonDailyBars} non-UTC-daily timestamp(s).`;
   }
   $("result-meta").textContent = meta;
   renderOnchain(data.onchain);
@@ -340,7 +348,7 @@ function botStrategy() {
 function renderBot() {
   const s = botStrategy();
   const statusEl = $("bot-status");
-  statusEl.textContent = botState.status;
+  statusEl.textContent = botState.status === "killed" ? "stopped" : botState.status;
   statusEl.classList.toggle("killed", botState.status === "killed");
   if (!s) return;
   const point = s.equityCurve[Math.min(botState.cursor, s.equityCurve.length - 1)];
@@ -348,12 +356,7 @@ function renderBot() {
     ? `${point.date} (day ${botState.cursor + 1}/${s.equityCurve.length})`
     : "—";
   $("bot-equity").textContent = point ? fmtUsd(point.equity) : "—";
-  $("bot-position").textContent =
-    botState.status === "killed"
-      ? "flat (killed)"
-      : point?.holding
-        ? "long (paper)"
-        : "flat";
+  $("bot-position").textContent = point?.holding ? "long (paper)" : "flat";
 }
 
 function dispatchBot(action) {

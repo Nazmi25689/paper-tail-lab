@@ -2,7 +2,7 @@
   "name": "paper-tail-lab",
   "version": "0.2.0",
   "private": true,
-  "description": "Solana long-tail paper trading / backtest lab: three strategies on CoinGecko daily OHLCV, cross-checked against read-only Solana mainnet-beta JSON-RPC (supply, authorities, implied FDV), with risk limits and a kill switch. No wallet, no signing, no real trades.",
+  "description": "Solana long-tail paper trading / backtest lab: three strategies on CoinGecko daily OHLCV, cross-checked against read-only Solana mainnet-beta JSON-RPC (supply, authorities, implied FDV), with risk limits and a historical replay. No wallet, no signing, no real trades.",
   "type": "module",
   "engines": {
     "node": ">=20"
