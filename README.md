@@ -20,6 +20,10 @@ simulation and flattens the paper position until reset.
 **Paper only.** No wallet is connected, nothing is signed, and no order is
 ever placed. This is an educational simulation, **not investment advice**.
 
+## Live demo
+
+<https://paper-tail-lab-production.up.railway.app/> — no key needed: click "Load sample (BONK snapshot)". Health check: `/api/health`.
+
 ## Quick start
 
 Requires Node.js 20+. Zero dependencies — nothing to install.
