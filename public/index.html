@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Paper Tail Lab — Solana long-tail paper trading &amp; backtest lab</title>
-<meta name="description" content="Paste a Solana mint, backtest three strategies on CoinGecko daily OHLCV with risk limits and a kill switch. Paper only: no wallet, no real trades.">
+<meta name="description" content="Paste a Solana mint, backtest three strategies on CoinGecko daily OHLCV with risk limits and a historical replay. Paper only: no wallet, no real trades.">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -123,19 +123,18 @@
   </section>
 
   <section class="sheet sheet-bot hidden" id="bot-card" aria-labelledby="bot-h">
-    <h2 id="bot-h"><span class="step step-cyan" aria-hidden="true">3</span> Paper bot &amp; kill switch</h2>
-    <p>Replay the selected strategy day by day, as if a bot were running it live
-      with paper money. The <strong>kill switch</strong> halts the bot instantly and
-      flattens the paper position; it cannot restart until you reset it.
-      This is a front-end simulation only — nothing is connected to a wallet
-      and no order exists anywhere.</p>
+    <h2 id="bot-h"><span class="step step-cyan" aria-hidden="true">3</span> Historical strategy replay</h2>
+    <p>Replay the selected strategy day by day. <strong>Stop replay</strong>
+      freezes the historical day, equity and position shown. It does not
+      simulate a sale or change the backtest. Reset or choose another strategy
+      to restart. Nothing connects to a wallet or places an order.</p>
     <div class="bot-controls">
       <label class="field"><span>Strategy</span>
         <select id="bot-strategy"></select></label>
       <button type="button" id="bot-start" class="primary">Start</button>
       <button type="button" id="bot-pause">Pause</button>
       <button type="button" id="bot-step">Step 1 day</button>
-      <button type="button" id="bot-kill" class="danger">⛔ Kill switch</button>
+      <button type="button" id="bot-kill" class="danger">Stop replay</button>
       <button type="button" id="bot-reset">Reset</button>
     </div>
     <dl class="bot-state">
@@ -180,7 +179,7 @@
             curve-fitting, not edge.</li>
         </ul>
         <h3>Risk limits are the point</h3>
-        <p>Position caps, stop-losses and a kill switch do not make a bad strategy
+        <p>Position caps and stop-losses do not make a bad strategy
           good. They bound how much a bad strategy — or a bad day — can lose.
           Try tightening them and watch drawdown, not just return.</p>
       </div>

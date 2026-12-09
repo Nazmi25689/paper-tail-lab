@@ -12,7 +12,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   isValidSolanaAddress,
-  normalizeOhlcv,
+  selectClosedDailyBars,
   runBacktest,
 } from "./src/backtest.mjs";
 import {
@@ -21,6 +21,7 @@ import {
   buildOnchainReport,
   fetchSolanaOnchain,
 } from "./src/solana.mjs";
+import { fetchBacktestMarketData } from "./src/market-data.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = join(ROOT, "public");
@@ -226,7 +227,16 @@ async function handleBacktest(req, res) {
       sendError(res, 500, "sample_missing", "Bundled sample snapshot is missing.");
       return;
     }
-    const sampleBars = normalizeOhlcv(sample.ohlcv_list);
+    const fetchedAt = Date.parse(sample.fetchedAt);
+    if (!Number.isFinite(fetchedAt)) {
+      sendError(res, 500, "invalid_sample", "Bundled sample has no valid observation time.");
+      return;
+    }
+    const { bars: sampleBars, history } = selectClosedDailyBars(sample.ohlcv_list, fetchedAt);
+    if (sampleBars.length < 2) {
+      sendError(res, 422, "insufficient_data", "The sample has fewer than 2 consecutive closed UTC daily bars after excluding gaps and unfinished candles.");
+      return;
+    }
     // The backtest itself is offline; the on-chain panel still tries a
     // live read-only RPC check for the sample mint and degrades quietly
     // if the endpoint is unreachable.
@@ -243,6 +253,7 @@ async function handleBacktest(req, res) {
       config,
       onchain: sampleOnchain,
       extra: {
+        history,
         sample: {
           fetchedAt: sample.fetchedAt,
           requestedLimitDays: sample.requestedLimitDays,
@@ -277,16 +288,16 @@ async function handleBacktest(req, res) {
   }
 
   const encoded = encodeURIComponent(mint);
+  // Use the request start, so an upstream call crossing midnight cannot turn
+  // a price collected before midnight into a supposedly finalized candle.
+  const observedAt = Date.now();
   // Read-only on-chain check runs in parallel with CoinGecko; it never
   // rejects, so it cannot fail the backtest.
   const onchainPromise = fetchSolanaOnchain(mint, { rpcUrl: solanaRpcUrl() });
   let tokenResult;
   let ohlcvResult;
   try {
-    [tokenResult, ohlcvResult] = await Promise.all([
-      fetchCoinGecko(`/${encoded}`, key),
-      fetchCoinGecko(`/${encoded}/ohlcv/day?aggregate=1&limit=90`, key),
-    ]);
+    ({ tokenResult, ohlcvResult } = await fetchBacktestMarketData(encoded, key, fetchCoinGecko));
   } catch {
     sendError(res, 502, "upstream_unreachable", "Could not reach CoinGecko. Please try again shortly.");
     return;
@@ -305,15 +316,16 @@ async function handleBacktest(req, res) {
     return;
   }
 
-  const bars = normalizeOhlcv(
+  const { bars, history } = selectClosedDailyBars(
     ohlcvResult.data?.data?.attributes?.ohlcv_list,
+    observedAt,
   );
   if (bars.length < 2) {
     sendError(
       res,
       422,
       "insufficient_data",
-      "CoinGecko returned fewer than 2 daily bars for this mint, so no backtest can run. Nothing was invented to fill the gap.",
+      "Fewer than 2 consecutive closed UTC daily bars are available after excluding gaps and unfinished candles. No prices were filled in.",
     );
     return;
   }
@@ -339,7 +351,7 @@ async function handleBacktest(req, res) {
     bars,
     config,
     onchain,
-    extra: {},
+    extra: { history },
   });
 }
 

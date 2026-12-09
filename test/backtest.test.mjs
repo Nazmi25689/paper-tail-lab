@@ -13,6 +13,8 @@ import {
   validateConfig,
 } from "../src/backtest.mjs";
 
+import * as backtest from "../src/backtest.mjs";
+
 const DAY = 86_400;
 const T0 = Date.UTC(2026, 0, 1) / 1000;
 
@@ -212,14 +214,16 @@ test("bundled BONK sample snapshot runs through the same engine", () => {
     "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
   );
   assert.ok(sample.fetchedAt);
-  const bars = normalizeOhlcv(sample.ohlcv_list);
-  assert.equal(bars.length, sample.barsReturned);
+  const { bars, history } = backtest.selectClosedDailyBars(sample.ohlcv_list, Date.parse(sample.fetchedAt));
+  assert.equal(bars.length, sample.barsReturned - 1);
+  assert.equal(history.unclosedBars, 1);
+  assert.equal(bars.at(-1).date, '2026-12-07');
   const result = runBacktest(bars);
   assert.equal(result.strategies.length, 3);
   assert.ok(strategy(result, "buy-hold").finalEquity > 0);
 });
 
-test("kill switch halts, flattens, and refuses restart until reset", () => {
+test("stop replay preserves the historical position and refuses restart until reset", () => {
   let s = { ...PAPER_BOT_INITIAL };
   s = paperBotReducer(s, { type: "START", total: 10 });
   assert.equal(s.status, "running");
@@ -230,7 +234,7 @@ test("kill switch halts, flattens, and refuses restart until reset", () => {
 
   s = paperBotReducer(s, { type: "KILL", total: 10 });
   assert.equal(s.status, "killed");
-  assert.equal(s.positionFlat, true);
+  assert.equal(s.positionFlat, false);
 
   // Neither START nor TICK nor STEP can revive a killed bot.
   assert.equal(paperBotReducer(s, { type: "START", total: 10 }).status, "killed");
@@ -252,4 +256,45 @@ test("paper bot pauses and finishes at the last bar", () => {
   s = paperBotReducer(s, { type: "STEP", total: 3 });
   assert.equal(s.cursor, 2);
   assert.equal(s.status, "finished");
+});
+
+test("closed UTC daily candles use the observation time, not the time the test runs", () => {
+  const rows = [[T0 + DAY, 9, 9, 9, 9], [T0, 10, 10, 10, 10]];
+  const cutoff = (T0 + DAY) * 1000;
+  const selection = backtest.selectClosedDailyBars(rows, cutoff);
+  assert.deepEqual(selection.bars.map(({ timestamp }) => timestamp), [T0]);
+  assert.equal(selection.history.unclosedBars, 1);
+  assert.equal(backtest.selectClosedDailyBars(rows, cutoff + DAY * 1000).bars.length, 2);
+  assert.throws(() => backtest.selectClosedDailyBars(rows, NaN), RangeError);
+});
+
+test("missing calendar dates break the lookback: only the latest contiguous run is used", () => {
+  const rows = [0, 1, 3, 4, 6, 7, 8].map(i => [T0 + i * DAY, 10 + i, 10 + i, 10 + i, 10 + i]);
+  const { bars, history } = backtest.selectClosedDailyBars(rows, (T0 + 9 * DAY) * 1000);
+  assert.deepEqual(bars.map(({ timestamp }) => timestamp), [6, 7, 8].map(i => T0 + i * DAY));
+  assert.deepEqual(history, { unclosedBars: 0, missingDays: 2, excludedOlderBars: 4, nonDailyBars: 0 });
+  const { bars: short } = backtest.selectClosedDailyBars(rows.slice(0, -2), (T0 + 9 * DAY) * 1000);
+  assert.equal(short.length, 1, "never silently fall back to older data");
+  assert.throws(() => runBacktest(short), RangeError);
+});
+
+test("non-midnight timestamps are not considered UTC daily candles", () => {
+  const rows = [[T0, 1, 1, 1, 1], [T0 + DAY + 60, 2, 2, 2, 2]];
+  const { bars, history } = backtest.selectClosedDailyBars(rows, (T0 + DAY * 3) * 1000);
+  assert.equal(bars.length, 1);
+  assert.equal(history.nonDailyBars, 1);
+});
+
+test("an unfinished bar cannot execute the prior day's pending entry", () => {
+  const timestamps = [0, 1, 2, 3].map(i => T0 + i * DAY);
+  const rows = [5, 4, 10, 12].map((close, i) => [timestamps[i], close, close, close, close]);
+  const config = { smaFast: 2, smaSlow: 3 };
+  const provisional = backtest.selectClosedDailyBars(rows, (T0 + 3 * DAY + 60) * 1000);
+  const pending = strategy(runBacktest(provisional.bars, config), "sma-momentum");
+  assert.equal(pending.trades.length, 0);
+  const finalized = backtest.selectClosedDailyBars(rows, (T0 + 4 * DAY) * 1000);
+  const filled = strategy(runBacktest(finalized.bars, config), "sma-momentum");
+  assert.equal(filled.trades.length, 1);
+  assert.equal(filled.trades[0].date, new Date(timestamps[3] * 1000).toISOString().slice(0, 10));
+  assert.equal(filled.trades[0].price, 12);
 });

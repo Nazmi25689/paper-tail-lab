@@ -80,7 +80,7 @@ export function normalizeOhlcv(list) {
     if (!Array.isArray(row) || row.length < 5) continue;
     const ts = finiteNumber(row[0]);
     const close = finiteNumber(row[4]);
-    if (ts === null || ts <= 0 || close === null || close <= 0) continue;
+    if (ts === null || ts <= 0 || ts > 8.64e12 || close === null || close <= 0) continue;
     const open = finiteNumber(row[1]);
     const high = finiteNumber(row[2]);
     const low = finiteNumber(row[3]);
@@ -96,6 +96,36 @@ export function normalizeOhlcv(list) {
     });
   }
   return [...byTs.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
+
+const SECONDS_PER_DAY = 86_400;
+
+/** Use only closed UTC days in the latest uninterrupted sequence of real candles. */
+export function selectClosedDailyBars(list, cutoffMs) {
+  if (!Number.isFinite(cutoffMs)) throw new RangeError("Invalid OHLCV observation time.");
+  const history = { unclosedBars: 0, missingDays: 0, excludedOlderBars: 0, nonDailyBars: 0 };
+  const closed = [];
+  let runStart = 0;
+  for (const bar of normalizeOhlcv(list)) {
+    if (bar.timestamp % SECONDS_PER_DAY !== 0) {
+      history.nonDailyBars += 1;
+      continue;
+    }
+    if ((bar.timestamp + SECONDS_PER_DAY) * 1000 > cutoffMs) {
+      history.unclosedBars += 1;
+      continue;
+    }
+    if (closed.length) {
+      const elapsedDays = (bar.timestamp - closed[closed.length - 1].timestamp) / SECONDS_PER_DAY;
+      if (elapsedDays > 1) {
+        history.missingDays += elapsedDays - 1;
+        runStart = closed.length;
+      }
+    }
+    closed.push(bar);
+  }
+  history.excludedOlderBars = runStart;
+  return { bars: closed.slice(runStart), history };
 }
 
 /** Simple moving average; entries before the window fills are null. */
@@ -405,7 +435,7 @@ export function runBacktest(bars, rawConfig = {}) {
 // --- Paper-bot kill switch (pure state machine, shared with the UI) ---
 // The "bot" only steps through an already-computed backtest in the
 // browser. It never connects a wallet and never places an order; KILL
-// simply halts the simulation and marks the paper position flat.
+// simply halts the replay without altering historical holdings or equity.
 export const PAPER_BOT_INITIAL = Object.freeze({
   status: "idle", // idle | running | paused | killed | finished
   cursor: 0,
@@ -447,9 +477,9 @@ export function paperBotReducer(state, action) {
         ? state
         : { ...state, positionFlat: Boolean(action.flat) };
     case "KILL":
-      // Halt immediately and flatten the paper position. Only RESET can
-      // bring the bot back; START is refused while killed.
-      return { ...state, status: "killed", positionFlat: true };
+      // Stop playback without inserting a trade or changing the historical
+      // position. START is refused while stopped.
+      return { ...state, status: "killed" };
     case "RESET":
       return { ...PAPER_BOT_INITIAL };
     default:
